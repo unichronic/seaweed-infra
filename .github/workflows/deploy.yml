@@ -1,0 +1,82 @@
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        required: false
+        default: main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: recruitment-server
+  K8S_NAMESPACE: recruit-api
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: infra
+
+      - uses: actions/checkout@v4
+        with:
+          repository: unichronic/seaweed-fe
+          ref: ${{ inputs.app_ref || 'main' }}
+          path: app
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE_TAG="$(git -C app rev-parse --short=12 HEAD)"
+          docker build -f app/backend/Dockerfile -t "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" app/backend
+          docker push "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          echo "IMAGE=$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> "$GITHUB_ENV"
+
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p "$HOME/.kube"
+          echo "${{ secrets.KUBE_CONFIG_B64 }}" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+
+      - name: Apply namespace and secrets
+        run: |
+          kubectl apply -f infra/deploy/k8s/namespace.yaml
+          kubectl -n "$K8S_NAMESPACE" create secret generic recruit-api-secrets \
+            --from-literal=DB_ADDR='${{ secrets.DB_ADDR }}' \
+            --from-literal=AWS_ACCESS_KEY_ID='${{ secrets.AWS_ACCESS_KEY_ID }}' \
+            --from-literal=AWS_SECRET_ACCESS_KEY='${{ secrets.AWS_SECRET_ACCESS_KEY }}' \
+            --from-literal=firebase-service-account.json='${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}' \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Deploy manifests
+        run: |
+          tmpdir="$(mktemp -d)"
+          cp infra/deploy/k8s/*.yaml "$tmpdir/"
+          rm "$tmpdir/secret.example.yaml"
+          sed -i "s#IMAGE_PLACEHOLDER#$IMAGE#g" "$tmpdir"/*.yaml
+          kubectl apply -f "$tmpdir/configmap.yaml"
+          kubectl delete job recruit-api-migrate -n "$K8S_NAMESPACE" --ignore-not-found
+          kubectl apply -f "$tmpdir/migration-job.yaml"
+          kubectl wait --for=condition=complete job/recruit-api-migrate -n "$K8S_NAMESPACE" --timeout=120s
+          kubectl apply -f "$tmpdir/service.yaml"
+          kubectl apply -f "$tmpdir/ingress.yaml"
+          kubectl apply -f "$tmpdir/deployment.yaml"
+          kubectl rollout status deployment/recruit-api -n "$K8S_NAMESPACE" --timeout=180s

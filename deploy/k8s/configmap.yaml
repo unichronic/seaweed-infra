@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: recruit-api-config
+  namespace: recruit-api
+data:
+  STAGE: "prod"
+  PORT: "8080"
+  AWS_REGION: "ap-south-1"
+  S3_SUBMISSIONS_BUCKET: "recruitment-submissions-prod"
+  JUDGE0_BASE_URL: "http://judge0.judge0.svc.cluster.local:2358"

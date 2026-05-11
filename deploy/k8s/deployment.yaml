@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recruit-api
+  namespace: recruit-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: recruit-api
+  template:
+    metadata:
+      labels:
+        app: recruit-api
+    spec:
+      containers:
+        - name: api
+          image: IMAGE_PLACEHOLDER
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: recruit-api-config
+          env:
+            - name: DB_ADDR
+              valueFrom:
+                secretKeyRef:
+                  name: recruit-api-secrets
+                  key: DB_ADDR
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: recruit-api-secrets
+                  key: AWS_ACCESS_KEY_ID
+                  optional: true
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: recruit-api-secrets
+                  key: AWS_SECRET_ACCESS_KEY
+                  optional: true
+            - name: FIREBASE_SERVICE_ACCOUNT_PATH
+              value: /var/secrets/firebase/firebase-service-account.json
+          volumeMounts:
+            - name: firebase-service-account
+              mountPath: /var/secrets/firebase
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: firebase-service-account
+          secret:
+            secretName: recruit-api-secrets
+            items:
+              - key: firebase-service-account.json
+                path: firebase-service-account.json

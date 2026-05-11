@@ -1,0 +1,23 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: recruit-api-migrate
+  namespace: recruit-api
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: IMAGE_PLACEHOLDER
+          command:
+            - /bin/sh
+            - -c
+            - /app/migrate -path /app/internal/migrations -database "$DB_ADDR" up
+          env:
+            - name: DB_ADDR
+              valueFrom:
+                secretKeyRef:
+                  name: recruit-api-secrets
+                  key: DB_ADDR
